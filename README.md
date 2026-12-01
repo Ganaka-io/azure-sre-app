@@ -72,11 +72,17 @@ DURATION=600 ./scripts/load.sh
 1. Go to the [Azure SRE Agent portal](https://sre.azure.com/) and create a new agent.
 2. Add the resource group `rg-<env-name>` to the agent's **managed resources**.
 3. Choose the permission level. Start with **Reader** and **Review** run mode, so the agent proposes mitigations and you approve them.
-4. **Incident platform:** connect **Azure Monitor alerts**. All the alerts in this demo live in the managed resource group.
-5. **Response plan:** create one that handles Sev1 and Sev2 alerts from this resource group. Example instructions:
+4. **Incident platform:** go to **Incidents** > **Connect an incident platform** > **Azure Monitor**. The agent's managed identity needs **Monitoring Contributor** on the subscription to pick up alerts.
+5. **Custom agent (optional, holds your instructions):** go to **Build + setup** > **Workflows** > **Agent Canvas** and create a custom agent, for example `contoso-orders-investigator`, with these instructions:
    > Investigate the alert using Application Insights, Log Analytics, App Service diagnostics and the Activity Log. Identify what changed, the probable root cause, and propose a mitigation. Do not restart or change configuration without approval.
-6. **Source code:** connect the GitHub repo so the agent can link incidents to commits.
-7. **Notifications (optional):** connect Teams or Outlook.
+6. **Response plan:** go to **Incidents** > **Triggers & response plans** > **Create a response plan**. Set:
+   - **Severity:** Sev1 and Sev2. The demo alerts use these severities.
+   - **Response subagent:** the custom agent from step 5, or the default agent.
+   - **Agent autonomy level:** **Review**.
+
+   If you turned on a **quickstart** response plan during setup, delete it so incidents aren't handled twice.
+7. **Source code:** connect the GitHub repo so the agent can link incidents to commits.
+8. **Notifications (optional):** connect Teams or Outlook.
 
 ## 3. Run the scenarios
 
