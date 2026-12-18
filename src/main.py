@@ -8,6 +8,7 @@ import random
 import threading
 import time
 from contextlib import asynccontextmanager
+from functools import lru_cache
 
 # Must run before FastAPI is imported so auto-instrumentation can patch it.
 if os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING"):
@@ -58,23 +59,37 @@ ORDERS: list[dict] = []
 _order_cache: list[bytes] = []
 _stop = threading.Event()
 
+# Catalog cache: serve from memory for CATALOG_TTL_S; on a storage error keep serving the
+# last good copy for up to CATALOG_STALE_MAX_S, then fail (keeps the storage-network scenario visible).
+CATALOG_TTL_S = _int("CATALOG_TTL_S") or 60
+CATALOG_STALE_MAX_S = _int("CATALOG_STALE_MAX_S") or 300
+_catalog_lock = threading.Lock()
+_catalog_cache: dict = {"data": None, "at": 0.0}
 
+
+@lru_cache(maxsize=1)
 def _blob_client():
-    from azure.identity import DefaultAzureCredential
+    # Built once per worker so the managed-identity token is cached and reused until expiry,
+    # instead of a new credential (and /msi/token call) on every request.
+    from azure.identity import DefaultAzureCredential, ManagedIdentityCredential
     from azure.storage.blob import BlobServiceClient
 
-    service = BlobServiceClient(STORAGE_ACCOUNT_URL, credential=DefaultAzureCredential())
+    credential = ManagedIdentityCredential() if os.getenv("IDENTITY_ENDPOINT") else DefaultAzureCredential()
+    service = BlobServiceClient(STORAGE_ACCOUNT_URL, credential=credential)
     return service.get_blob_client(CATALOG_CONTAINER, "products.json")
 
 
 def _seed_catalog() -> None:
     if not STORAGE_ACCOUNT_URL:
         return
+    from azure.core.exceptions import ResourceExistsError
+
     try:
-        blob = _blob_client()
-        if not blob.exists():
-            blob.upload_blob(json.dumps(list(PRODUCTS.values())))
-            logger.info("Seeded product catalog blob")
+        # Single conditional write instead of exists() + upload_blob(): one round-trip, no race.
+        _blob_client().upload_blob(json.dumps(list(PRODUCTS.values())), overwrite=False)
+        logger.info("Seeded product catalog blob")
+    except ResourceExistsError:
+        pass
     except Exception:
         logger.warning("Could not seed product catalog", exc_info=True)
 
@@ -82,7 +97,23 @@ def _seed_catalog() -> None:
 def _load_catalog() -> list[dict]:
     if not STORAGE_ACCOUNT_URL:
         return list(PRODUCTS.values())
-    return json.loads(_blob_client().download_blob().readall())
+    now = time.monotonic()
+    cached, loaded_at = _catalog_cache["data"], _catalog_cache["at"]
+    if cached is not None and now - loaded_at < CATALOG_TTL_S:
+        return cached
+    with _catalog_lock:
+        cached, loaded_at = _catalog_cache["data"], _catalog_cache["at"]
+        if cached is not None and now - loaded_at < CATALOG_TTL_S:
+            return cached  # another thread refreshed it while we waited
+        try:
+            data = json.loads(_blob_client().download_blob().readall())
+        except Exception:
+            if cached is not None and now - loaded_at < CATALOG_STALE_MAX_S:
+                logger.warning("Catalog refresh failed; serving cached copy", exc_info=True)
+                return cached
+            raise
+        _catalog_cache.update(data=data, at=time.monotonic())
+        return data
 
 
 def _leak_memory() -> None:

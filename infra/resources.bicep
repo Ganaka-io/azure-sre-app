@@ -78,6 +78,7 @@ resource web 'Microsoft.Web/sites@2023-12-01' = {
       appSettings: [
         { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'true' }
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
+        { name: 'OTEL_PYTHON_EXCLUDED_URLS', value: 'health' }
         { name: 'STORAGE_ACCOUNT_URL', value: storage.properties.primaryEndpoints.blob }
         { name: 'CATALOG_CONTAINER', value: 'catalog' }
         { name: 'FAULT_LATENCY_MS', value: '0' }
